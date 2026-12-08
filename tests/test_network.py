@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -15,6 +16,7 @@ SIM = Path(__file__).resolve().parents[1] / "sim"
 sys.path.insert(0, str(SIM))
 
 from network import HEADER_BYTES, MAX_PAYLOAD_BYTES, Link, SimNetwork, payload_decode, payload_encode  # noqa: E402
+from link_model import PLACEHOLDER, distance, link_at_from_positions, link_from_distance, positions_fixed  # noqa: E402
 
 
 def test_payload_round_trip():
@@ -149,3 +151,19 @@ def test_link_is_decided_when_the_message_is_sent():
     sends = [(0.999, 0, 1, {"a": "before"}), (1.1, 0, 1, {"a": "after"})]
     script, _ = run(sends, link_at)
     assert [p["a"] for _, _, _, p in script.received] == ["before"]   # arrives after 1 s, still delivered
+
+
+def test_link_model_range_and_loss_at_both_ends():
+    p = dict(PLACEHOLDER)
+    assert link_from_distance(p["range_m"] + 0.1, p) is None
+    assert link_from_distance(0.0, p).loss == pytest.approx(p["loss_near"])
+    assert link_from_distance(p["range_m"], p).loss == pytest.approx(p["loss_edge"])
+
+
+def test_link_at_uses_the_true_distance():
+    positions = positions_fixed(3, 100.0, np.random.default_rng(0))
+    link_at = link_at_from_positions(positions, PLACEHOLDER)
+    d = distance(positions, 0, 2, 0.0)
+    assert d == pytest.approx(float(np.linalg.norm(positions(0.0)[0] - positions(0.0)[2])))
+    assert link_at(0, 2, 0.0) == link_from_distance(d, PLACEHOLDER)
+    assert link_at(2, 0, 0.0) == link_at(0, 2, 0.0)   # both directions alike (D8)
