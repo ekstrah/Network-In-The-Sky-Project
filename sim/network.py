@@ -6,6 +6,7 @@ Spec: docs/network-layer-stage1-spec.md. Decisions: docs/network-layer-decisions
 import hashlib
 import heapq
 import json
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -21,6 +22,14 @@ class Link:
     rate_mbit: float
     loss: float
 
+    def __post_init__(self):
+        # a bad Link is a configuration error, not network input: raise
+        values = (self.delay_ms, self.jitter_ms, self.rate_mbit, self.loss)
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+            raise ValueError("Link fields must be finite numbers")
+        if not (self.rate_mbit > 0 and self.delay_ms >= 0 and self.jitter_ms >= 0 and 0 <= self.loss <= 1):
+            raise ValueError("Link needs rate_mbit > 0, delay_ms >= 0, jitter_ms >= 0, 0 <= loss <= 1")
+
 
 def payload_encode(payload):
     """JSON bytes of a dict, or None if it cannot be encoded."""
@@ -34,13 +43,26 @@ def payload_encode(payload):
     return data
 
 
+def _reject_constant(name):
+    raise ValueError(name)   # NaN, Infinity, -Infinity are not JSON
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)   # such as 1e999
+    return value
+
+
 def payload_decode(data):
     """Dict from JSON bytes, or None. Never raises: on NixNet anyone on a link can send bytes."""
     payload = None
-    try:
-        obj = json.loads(data)
-    except (ValueError, TypeError, RecursionError):
-        obj = None
+    obj = None
+    if isinstance(data, (bytes, bytearray)):
+        try:
+            obj = json.loads(data, parse_constant=_reject_constant, parse_float=_finite_float)
+        except (ValueError, TypeError, RecursionError):
+            obj = None
     if isinstance(obj, dict):
         payload = obj
     return payload
@@ -92,7 +114,7 @@ class SimNetwork:
     def send(self, src, dst, payload):
         ret = 0
         data = payload_encode(payload)
-        if data is None or len(data) > MAX_PAYLOAD_BYTES:
+        if not (self._is_drone(src) and self._is_drone(dst)) or data is None or len(data) > MAX_PAYLOAD_BYTES:
             ret = -1
         else:
             k = self._sent_on_link.get((src, dst), 0)
@@ -110,6 +132,9 @@ class SimNetwork:
                     self._push(max(end, end + link.delay_ms / 1000 + jitter_s), ("receive", dst, src, k, data))
         return ret
 
+    def _is_drone(self, i):
+        return type(i) is int and 0 <= i < len(self.protocols)
+
     def set_timer(self, node_id, delay_s, name):
         # a negative delay would move the clock backwards: fire now instead
         self._push(self.now + max(0.0, delay_s), ("timer", node_id, name))
@@ -125,7 +150,7 @@ class SimNetwork:
 
     def _push(self, t, event):
         # the creation count breaks ties: events at the same time run in creation order
-        heapq.heappush(self._events, (t, self._events_created, event))
+        heapq.heappush(self._events, (float(t), self._events_created, event))
         self._events_created += 1
 
     def _dispatch(self, event):

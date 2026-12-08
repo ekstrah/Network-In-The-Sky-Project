@@ -8,6 +8,7 @@ true distance at send time, on send rows only.
 
 import argparse
 import json
+import math
 
 import pandas as pd
 
@@ -19,13 +20,40 @@ COLUMNS = ["t", "drone", "kind", "peer", "link_seq", "size", "payload_hash", "di
 FLOAT_FORMAT = "%.10g"
 
 
+def _is_int(v):
+    return type(v) is int
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+# name -> (type check, range check, requirement shown in the error)
+CHECKS = {
+    "n": (_is_int, lambda v: v >= 1, "an int >= 1"),
+    "rounds": (_is_int, lambda v: v >= 0, "an int >= 0"),
+    "payload_bytes": (_is_int, lambda v: 0 <= v <= MAX_PAYLOAD_BYTES, f"an int in [0, {MAX_PAYLOAD_BYTES}]"),
+    "round_s": (_is_num, lambda v: v > 0, "a number > 0"),
+    "area_m": (_is_num, lambda v: v >= 0, "a number >= 0"),
+    "range_m": (_is_num, lambda v: v > 0, "a number > 0"),
+    "rate_mbit": (_is_num, lambda v: v > 0, "a number > 0"),
+    "delay_ms": (_is_num, lambda v: v >= 0, "a number >= 0"),
+    "jitter_ms": (_is_num, lambda v: v >= 0, "a number >= 0"),
+    "loss_near": (_is_num, lambda v: 0 <= v <= 1, "a number in [0, 1]"),
+    "loss_edge": (_is_num, lambda v: 0 <= v <= 1, "a number in [0, 1]"),
+}
+
+
 def parse_params(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("params must be a JSON object")
     unknown = set(raw) - set(DEFAULTS)
     if unknown:
         raise ValueError(f"unknown parameters: {sorted(unknown)}")
     p = {**DEFAULTS, **raw}
-    if p["payload_bytes"] > MAX_PAYLOAD_BYTES:
-        raise ValueError(f"payload_bytes above {MAX_PAYLOAD_BYTES}")
+    for name, (is_type, in_range, need) in CHECKS.items():
+        if not (is_type(p[name]) and in_range(p[name])):
+            raise ValueError(f"{name} must be {need}")
     return p
 
 
@@ -43,7 +71,8 @@ class PingAll:
         self.payload_bytes = payload_bytes
 
     def on_start(self, node):
-        node.set_timer(0.0, 0)
+        if self.rounds > 0:
+            node.set_timer(0.0, 0)
 
     def on_timer(self, node, round_number):
         payload = netcheck_format_payload(round_number, self.payload_bytes)
@@ -51,7 +80,8 @@ class PingAll:
             if dst != node.id:
                 node.send(dst, payload)
         if round_number + 1 < self.rounds:
-            node.set_timer(self.round_s, round_number + 1)
+            # absolute schedule: round times do not drift
+            node.set_timer((round_number + 1) * self.round_s - node.now, round_number + 1)
 
     def on_message(self, node, src, payload):
         pass

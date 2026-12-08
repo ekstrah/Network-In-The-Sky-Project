@@ -36,9 +36,24 @@ def test_payload_encode_returns_none_when_not_encodable(payload):
     assert payload_encode(payload) is None
 
 
-@pytest.mark.parametrize("data", [b"\xff\xfe\x00garbage", b"not json", b"[1, 2]", b'"text"', b"", b"[" * 100000, None])
+@pytest.mark.parametrize("data", [b"\xff\xfe\x00garbage", b"not json", b"[1, 2]", b'"text"', b"", b"[" * 100000, None,
+                                  b'{"x": NaN}', b'{"x": Infinity}', b'{"x": -Infinity}', b'{"x": 1e999}', '{"x": 1}'])
 def test_payload_decode_returns_none_on_bad_input(data):
     assert payload_decode(data) is None
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"delay_ms": -1.0}, {"jitter_ms": -0.1}, {"rate_mbit": 0.0}, {"rate_mbit": -1.0}, {"loss": -0.1}, {"loss": 1.1},
+    {"delay_ms": float("nan")}, {"jitter_ms": float("inf")}, {"rate_mbit": float("inf")}, {"loss": float("nan")},
+    {"delay_ms": "2"}, {"loss": None}, {"loss": True}])
+def test_link_rejects_bad_fields(kwargs):
+    with pytest.raises(ValueError):
+        Link(**{"delay_ms": 2.0, "jitter_ms": 1.0, "rate_mbit": 6.0, "loss": 0.1, **kwargs})
+
+
+def test_link_accepts_valid_fields_at_the_limits():
+    assert Link(delay_ms=0, jitter_ms=0, rate_mbit=0.001, loss=1).loss == 1
+    assert Link(delay_ms=2.0, jitter_ms=1.0, rate_mbit=6.0, loss=0.0).rate_mbit == 6.0
 
 
 def test_link_is_immutable():
@@ -120,6 +135,91 @@ def test_send_refuses_bad_or_large_payload(payload):
     assert log == []
 
 
+@pytest.mark.parametrize("dst", [99, -1, 2, True, "1", 1.0, None])
+def test_send_refuses_invalid_destination(dst):
+    script, log = run([(0.0, 0, dst, {"a": 1})], same_link(FAST))
+    assert script.rets == [-1]
+    assert log == []
+
+
+def test_send_refuses_invalid_source_and_valid_destination_works():
+    net = SimNetwork([Script([]), Script([])], same_link(FAST), 1)
+    assert net.send(5, 1, {"a": 1}) == -1
+    assert net.send(True, 1, {"a": 1}) == -1
+    assert net.log == [] and net._sent_on_link == {}
+    assert net.send(0, 1, {"a": 1}) == 0
+    assert len(net.log) == 1
+
+
+def test_payload_of_exactly_the_maximum_is_accepted_and_one_more_byte_is_refused():
+    base = len(payload_encode({"x": ""}))
+    at_max = {"x": "y" * (MAX_PAYLOAD_BYTES - base)}
+    assert len(payload_encode(at_max)) == MAX_PAYLOAD_BYTES
+    script, _ = run([(0.0, 0, 1, at_max), (0.1, 0, 1, {"x": "y" * (MAX_PAYLOAD_BYTES - base + 1)})], same_link(FAST))
+    assert script.rets == [0, -1]
+
+
+def test_lost_message_does_not_occupy_the_link():
+    link = Link(delay_ms=5.0, jitter_ms=0.0, rate_mbit=0.1, loss=0.0)
+    lost = Link(delay_ms=5.0, jitter_ms=0.0, rate_mbit=0.1, loss=1.0)
+    link_at = lambda src, dst, t: lost if t < 0.001 else link   # noqa: E731
+    script, _ = run([(0.0, 0, 1, {"a": 1}), (0.001, 0, 1, {"a": 2})], link_at)
+    sending_s = (len(payload_encode({"a": 2})) + HEADER_BYTES) * 8 / 0.1e6
+    assert len(script.received) == 1
+    assert script.received[0][0] == pytest.approx(0.001 + sending_s + 0.005)
+
+
+class Ticker:
+    def __init__(self, times):
+        self.times = times
+        self.fired = []
+
+    def on_start(self, node):
+        for i, t in enumerate(self.times):
+            node.set_timer(t, i)
+
+    def on_timer(self, node, name):
+        self.fired.append((name, node.now))
+
+    def on_message(self, node, src, payload):
+        pass
+
+
+def test_run_until_stops_before_later_events():
+    ticker = Ticker([0.5, 1.0, 1.5, 2.0])
+    SimNetwork([ticker], same_link(FAST), 1).run(until_s=1.2)
+    assert ticker.fired == [(0, 0.5), (1, 1.0)]
+
+
+def test_events_at_the_same_time_run_in_creation_order():
+    ticker = Ticker([1.0, 1.0, 1.0, 0.5])
+    SimNetwork([ticker], same_link(FAST), 1).run()
+    assert [name for name, _ in ticker.fired] == [3, 0, 1, 2]
+
+
+def test_event_times_are_python_floats():
+    _, log = run([(0.0, 0, 1, {"a": 1})], same_link(Link(delay_ms=5.0, jitter_ms=1.0, rate_mbit=1.0, loss=0.0)))
+    assert all(type(row["t"]) is float for row in log)
+    assert log[-1]["kind"] == "receive"
+
+
+@pytest.mark.parametrize("jitter_ms,delay_ms", [(0.5, 2.0), (5.0, 2.0)])
+def test_arrival_stays_within_delay_plus_or_minus_jitter_and_never_before_sending_ends(jitter_ms, delay_ms):
+    link = Link(delay_ms=delay_ms, jitter_ms=jitter_ms, rate_mbit=1.0, loss=0.0)
+    sends = [(1.0 * i, 0, 1, {"i": i}) for i in range(100)]
+    script, _ = run(sends, same_link(link))
+    assert len(script.received) == 100
+    offsets = []
+    for t, _, _, p in script.received:
+        end = p["i"] * 1.0 + (len(payload_encode(p)) + HEADER_BYTES) * 8 / 1e6
+        offsets.append(t - end)
+        assert t >= end
+    if jitter_ms <= delay_ms:
+        assert all((delay_ms - jitter_ms) / 1000 - 1e-9 <= o <= (delay_ms + jitter_ms) / 1000 + 1e-9 for o in offsets)
+    else:
+        assert min(offsets) == pytest.approx(0.0, abs=1e-9)   # clipped at the end of sending
+
+
 def lossy_log(network_key):
     link = Link(delay_ms=5.0, jitter_ms=2.0, rate_mbit=1.0, loss=0.5)
     sends = [(0.01 * i, i % 3, (i + 1) % 3, {"i": i}) for i in range(60)]
@@ -182,6 +282,16 @@ def test_link_model_range_and_loss_at_both_ends():
     assert link_from_distance(p["range_m"], p).loss == pytest.approx(p["loss_edge"])
 
 
+def test_link_model_loss_is_linear_at_an_interior_distance():
+    assert link_from_distance(75.0, PLACEHOLDER).loss == pytest.approx(0.155)
+
+
+def test_link_model_rejects_a_range_of_zero_or_less():
+    for bad in (0.0, -5.0):
+        with pytest.raises(ValueError):
+            link_from_distance(0.0, {**PLACEHOLDER, "range_m": bad})
+
+
 def test_link_at_uses_the_true_distance():
     positions = positions_fixed(3, 100.0, np.random.default_rng(0))
     link_at = link_at_from_positions(positions, PLACEHOLDER)
@@ -226,6 +336,39 @@ def test_netcheck_rejects_payload_over_the_maximum():
     with pytest.raises(ValueError):
         parse_params({"payload_bytes": MAX_PAYLOAD_BYTES + 1})
     assert parse_params({"payload_bytes": MAX_PAYLOAD_BYTES})["payload_bytes"] == MAX_PAYLOAD_BYTES
+
+
+@pytest.mark.parametrize("raw", [
+    [], "x", None, {"n": 0}, {"n": 2.0}, {"n": True}, {"rounds": -1}, {"rounds": 1.5}, {"rounds": True},
+    {"payload_bytes": -1}, {"payload_bytes": 1.0}, {"payload_bytes": False}, {"round_s": 0}, {"round_s": -1.0},
+    {"area_m": -1.0}, {"range_m": 0}, {"range_m": -3.0}, {"rate_mbit": 0}, {"delay_ms": -1}, {"jitter_ms": -1},
+    {"loss_near": -0.1}, {"loss_near": 1.1}, {"loss_edge": 2}, {"loss_edge": "0.3"}, {"range_m": float("nan")}])
+def test_netcheck_rejects_bad_parameters(raw):
+    from netcheck import parse_params
+    with pytest.raises(ValueError):
+        parse_params(raw)
+
+
+def test_netcheck_accepts_the_limits():
+    from netcheck import parse_params
+    p = parse_params({"n": 1, "rounds": 0, "area_m": 0, "payload_bytes": 0, "loss_near": 0, "loss_edge": 1})
+    assert p["n"] == 1 and p["rounds"] == 0
+
+
+def test_netcheck_with_zero_rounds_sends_nothing():
+    from netcheck import parse_params, simulate
+    assert simulate(parse_params({"n": 3, "rounds": 0}), 1) == []
+
+
+def test_netcheck_rounds_start_at_exact_multiples_of_round_s():
+    from netcheck import parse_params, simulate
+    df = pd.DataFrame(simulate(parse_params({"n": 2, "rounds": 11, "round_s": 0.1}), 1))
+    sends = df[df.kind == "send"]
+    per_round = sorted(sends.t.unique())
+    assert len(per_round) == 11
+    for r, t in enumerate(per_round):
+        # (r + 1) * round_s - now, added back to now, can differ from r * round_s in the last bit
+        assert t == pytest.approx(r * 0.1, abs=1e-12)
 
 
 def test_netcheck_different_seed_gives_a_different_file(tmp_path):
