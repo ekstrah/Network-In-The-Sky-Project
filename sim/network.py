@@ -25,7 +25,7 @@ def payload_encode(payload):
         try:
             # sort_keys: the same payload always gives the same bytes (and hash)
             data = json.dumps(payload, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             data = None
     return data
 

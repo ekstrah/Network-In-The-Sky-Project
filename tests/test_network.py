@@ -22,7 +22,14 @@ def test_payload_round_trip():
     assert payload_decode(payload_encode(payload)) == payload
 
 
-@pytest.mark.parametrize("payload", [{"x": object()}, {"x": float("nan")}, ["not", "a", "dict"], "text"])
+def deeply_nested(depth):
+    payload = {}
+    for _ in range(depth):
+        payload = {"a": payload}
+    return payload
+
+
+@pytest.mark.parametrize("payload", [{"x": object()}, {"x": float("nan")}, ["not", "a", "dict"], "text", deeply_nested(100000)])
 def test_payload_encode_returns_none_when_not_encodable(payload):
     assert payload_encode(payload) is None
 
