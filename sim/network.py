@@ -39,7 +39,7 @@ def payload_decode(data):
     payload = None
     try:
         obj = json.loads(data)
-    except (ValueError, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         obj = None
     if isinstance(obj, dict):
         payload = obj
@@ -111,7 +111,8 @@ class SimNetwork:
         return ret
 
     def set_timer(self, node_id, delay_s, name):
-        self._push(self.now + delay_s, ("timer", node_id, name))
+        # a negative delay would move the clock backwards: fire now instead
+        self._push(self.now + max(0.0, delay_s), ("timer", node_id, name))
 
     def run(self, until_s=None):
         for node, protocol in zip(self.nodes, self.protocols):

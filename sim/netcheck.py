@@ -12,7 +12,7 @@ import json
 import pandas as pd
 
 from link_model import PLACEHOLDER, distance, link_at_from_positions, positions_fixed
-from network import SimNetwork, payload_encode, seed_split
+from network import MAX_PAYLOAD_BYTES, SimNetwork, payload_encode, seed_split
 
 DEFAULTS = {"n": 17, "area_m": 100.0, "rounds": 20, "round_s": 1.0, "payload_bytes": 100, **PLACEHOLDER}
 COLUMNS = ["t", "drone", "kind", "peer", "link_seq", "size", "payload_hash", "distance_m"]
@@ -23,7 +23,10 @@ def parse_params(raw):
     unknown = set(raw) - set(DEFAULTS)
     if unknown:
         raise ValueError(f"unknown parameters: {sorted(unknown)}")
-    return {**DEFAULTS, **raw}
+    p = {**DEFAULTS, **raw}
+    if p["payload_bytes"] > MAX_PAYLOAD_BYTES:
+        raise ValueError(f"payload_bytes above {MAX_PAYLOAD_BYTES}")
+    return p
 
 
 def netcheck_format_payload(round_number, payload_bytes):

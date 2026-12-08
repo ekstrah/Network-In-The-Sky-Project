@@ -36,7 +36,7 @@ def test_payload_encode_returns_none_when_not_encodable(payload):
     assert payload_encode(payload) is None
 
 
-@pytest.mark.parametrize("data", [b"\xff\xfe\x00garbage", b"not json", b"[1, 2]", b'"text"', b"", b"[" * 100000])
+@pytest.mark.parametrize("data", [b"\xff\xfe\x00garbage", b"not json", b"[1, 2]", b'"text"', b"", b"[" * 100000, None])
 def test_payload_decode_returns_none_on_bad_input(data):
     assert payload_decode(data) is None
 
@@ -135,15 +135,37 @@ def test_same_key_same_log_and_different_key_different_log():
 def test_traffic_on_other_links_does_not_change_losses():
     link = Link(delay_ms=5.0, jitter_ms=2.0, rate_mbit=1.0, loss=0.5)
     on_ab = [(0.01 * i, 0, 1, {"i": i}) for i in range(40)]
-    other = [(0.005 + 0.01 * i, 2, 0, {"j": i}) for i in range(40)]
+    other = [(0.005 + 0.01 * i, src, dst, {"j": i}) for i in range(40) for src, dst in [(2, 0), (0, 2)]]
     alone, _ = run(on_ab, same_link(link), n=3)
     mixed, _ = run(on_ab + other, same_link(link), n=3)
 
     def from_a(script):
-        return sorted((p["i"], t) for t, src, _, p in script.received if src == 0)
+        return sorted((p["i"], t) for t, src, dst, p in script.received if (src, dst) == (0, 1))
 
     assert from_a(alone) == from_a(mixed)
     assert 0 < len(from_a(alone)) < 40
+
+
+class NegativeTimer:
+    def __init__(self):
+        self.times = []
+
+    def on_start(self, node):
+        node.set_timer(1.0, "first")
+
+    def on_timer(self, node, name):
+        self.times.append((name, node.now))
+        if name == "first":
+            node.set_timer(-5.0, "second")
+
+    def on_message(self, node, src, payload):
+        pass
+
+
+def test_negative_timer_delay_fires_now_and_the_clock_never_goes_back():
+    proto = NegativeTimer()
+    SimNetwork([proto], same_link(FAST), 1).run()
+    assert proto.times == [("first", 1.0), ("second", 1.0)]
 
 
 def test_link_is_decided_when_the_message_is_sent():
@@ -197,3 +219,35 @@ def test_netcheck_rejects_unknown_parameters():
     from netcheck import parse_params
     with pytest.raises(ValueError):
         parse_params({"nodes": 5})
+
+
+def test_netcheck_rejects_payload_over_the_maximum():
+    from netcheck import parse_params
+    with pytest.raises(ValueError):
+        parse_params({"payload_bytes": MAX_PAYLOAD_BYTES + 1})
+    assert parse_params({"payload_bytes": MAX_PAYLOAD_BYTES})["payload_bytes"] == MAX_PAYLOAD_BYTES
+
+
+def test_netcheck_different_seed_gives_a_different_file(tmp_path):
+    params = {"n": 4, "rounds": 3}
+    a = run_netcheck(tmp_path, "a.csv", 7, params)
+    b = run_netcheck(tmp_path, "b.csv", 8, params)
+    assert a.read_bytes() != b.read_bytes()
+
+
+def test_send_rows_join_receive_rows_on_sender_receiver_link_seq():
+    from netcheck import parse_params, simulate
+    p = parse_params({"n": 5, "rounds": 3, "loss_near": 0.3, "loss_edge": 0.6, "range_m": 1000.0})
+    df = pd.DataFrame(simulate(p, 3))
+    sends = df[df.kind == "send"].rename(columns={"drone": "sender", "peer": "receiver"})
+    recvs = df[df.kind == "receive"].rename(columns={"drone": "receiver", "peer": "sender"})
+    key = ["sender", "receiver", "link_seq"]
+    assert not sends.duplicated(key).any()
+    joined = recvs.merge(sends, on=key, how="left", suffixes=("_r", "_s"), validate="one_to_one")
+    assert len(joined) == len(recvs)
+    assert (joined.payload_hash_r == joined.payload_hash_s).all()
+    assert (joined.size_r == joined.size_s).all()
+    assert (joined.t_r > joined.t_s).all()
+    assert 0 < len(recvs) < len(sends)           # some lost, some delivered
+    assert sends.distance_m.notna().all()
+    assert recvs.distance_m.isna().all()
