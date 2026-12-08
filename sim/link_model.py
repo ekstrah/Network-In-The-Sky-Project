@@ -1,4 +1,4 @@
-"""Link settings from the true distance between drones (D6).
+"""Link settings from the true distance between drones.
 
 The values in PLACEHOLDER are not measurements. Replace them with measured
 characteristics of drone-to-drone links.

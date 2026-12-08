@@ -1,4 +1,4 @@
-"""Tests for the network layer, stage 1 (docs/network-layer-stage1-spec.md).
+"""Tests for the network layer, stage 1.
 
 Run: .venv/bin/python -m pytest tests -q
 """
@@ -298,7 +298,7 @@ def test_link_at_uses_the_true_distance():
     d = distance(positions, 0, 2, 0.0)
     assert d == pytest.approx(float(np.linalg.norm(positions(0.0)[0] - positions(0.0)[2])))
     assert link_at(0, 2, 0.0) == link_from_distance(d, PLACEHOLDER)
-    assert link_at(2, 0, 0.0) == link_at(0, 2, 0.0)   # both directions alike (D8)
+    assert link_at(2, 0, 0.0) == link_at(0, 2, 0.0)   # both directions alike
 
 
 COLUMNS = ["t", "drone", "kind", "peer", "link_seq", "size", "payload_hash", "distance_m"]

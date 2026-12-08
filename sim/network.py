@@ -1,7 +1,4 @@
-"""Message network between drones on a simulated clock.
-
-Spec: docs/network-layer-stage1-spec.md. Decisions: docs/network-layer-decisions.md.
-"""
+"""Message network between drones on a simulated clock."""
 
 import hashlib
 import heapq
@@ -69,7 +66,7 @@ def payload_decode(data):
 
 
 def seed_split(seed):
-    """Placement generator and network key from one run seed (D16).
+    """Placement generator and network key from one run seed.
 
     SeedSequence children depend only on their index, so a third stream
     (flight) added later does not change these two.
@@ -122,7 +119,7 @@ class SimNetwork:
             self.log.append(self._log_row("send", src, dst, k, data))
             link = self.link_at(src, dst, self.now)
             if link is not None:
-                # keyed by the message, not by draw order: same decisions as the NixNet runner (D17)
+                # keyed by the message, not by draw order: a NixNet runner can make the same decisions
                 u_loss, u_jitter = np.random.default_rng([self.network_key, src, dst, k]).random(2)
                 if u_loss >= link.loss:
                     start = max(self.now, self._busy_until.get((src, dst), 0.0))

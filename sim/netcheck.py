@@ -1,8 +1,8 @@
-"""Network check (D13): in each round, every drone sends one message to every other drone.
+"""Network check: in each round, every drone sends one message to every other drone.
 
     python netcheck.py --params '<json>' --seed <int> --out <csv>
 
-Output: the event log (docs/network-layer-stage1-spec.md). distance_m is the
+Output: the event log, one row per send and per receive. distance_m is the
 true distance at send time, on send rows only.
 """
 
