@@ -11,3 +11,6 @@ results/**/*.partial.csv
 
 # Paper PDFs (get them from arXiv)
 papers/
+
+# Local design notes and tool workspaces (not shared)
+docs/
