@@ -167,3 +167,33 @@ def test_link_at_uses_the_true_distance():
     assert d == pytest.approx(float(np.linalg.norm(positions(0.0)[0] - positions(0.0)[2])))
     assert link_at(0, 2, 0.0) == link_from_distance(d, PLACEHOLDER)
     assert link_at(2, 0, 0.0) == link_at(0, 2, 0.0)   # both directions alike (D8)
+
+
+COLUMNS = ["t", "drone", "kind", "peer", "link_seq", "size", "payload_hash", "distance_m"]
+
+
+def run_netcheck(tmp_path, name, seed, params):
+    out = tmp_path / name
+    subprocess.run([sys.executable, "netcheck.py", "--params", json.dumps(params),
+                    "--seed", str(seed), "--out", str(out)], cwd=SIM, check=True)
+    return out
+
+
+def test_netcheck_writes_the_event_log_and_same_seed_gives_same_file(tmp_path):
+    params = {"n": 4, "rounds": 3}
+    a = run_netcheck(tmp_path, "a.csv", 7, params)
+    b = run_netcheck(tmp_path, "b.csv", 7, params)
+    df = pd.read_csv(a)
+    sends = df[df.kind == "send"]
+    assert list(df.columns) == COLUMNS
+    assert len(sends) == 4 * 3 * 3              # n drones x (n - 1) peers x rounds
+    assert (sends["size"] == 100 + 28).all()    # default payload_bytes plus headers
+    assert sends.distance_m.notna().all()
+    assert df[df.kind == "receive"].distance_m.isna().all()
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_netcheck_rejects_unknown_parameters():
+    from netcheck import parse_params
+    with pytest.raises(ValueError):
+        parse_params({"nodes": 5})
