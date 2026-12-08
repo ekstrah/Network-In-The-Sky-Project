@@ -14,7 +14,7 @@ import pytest
 SIM = Path(__file__).resolve().parents[1] / "sim"
 sys.path.insert(0, str(SIM))
 
-from network import Link, payload_decode, payload_encode  # noqa: E402
+from network import HEADER_BYTES, MAX_PAYLOAD_BYTES, Link, SimNetwork, payload_decode, payload_encode  # noqa: E402
 
 
 def test_payload_round_trip():
@@ -43,3 +43,109 @@ def test_link_is_immutable():
     link = Link(delay_ms=2.0, jitter_ms=1.0, rate_mbit=6.0, loss=0.1)
     with pytest.raises(AttributeError):
         link.loss = 0.2
+
+
+FAST = Link(delay_ms=5.0, jitter_ms=0.0, rate_mbit=1.0, loss=0.0)
+
+
+class Script:
+    """Sends a fixed list of (time, src, dst, payload) and records what arrives."""
+
+    def __init__(self, sends):
+        self.sends = sends
+        self.rets = []
+        self.received = []   # (time, src, dst, payload)
+
+    def on_start(self, node):
+        for i, (t, src, _, _) in enumerate(self.sends):
+            if src == node.id:
+                node.set_timer(t, i)
+
+    def on_timer(self, node, i):
+        _, _, dst, payload = self.sends[i]
+        self.rets.append(node.send(dst, payload))
+
+    def on_message(self, node, src, payload):
+        self.received.append((node.now, src, node.id, payload))
+
+
+def run(sends, link_at, n=2, network_key=1):
+    script = Script(sends)
+    log = SimNetwork([script] * n, link_at, network_key).run()
+    return script, log
+
+
+def same_link(link):
+    return lambda src, dst, t: link
+
+
+def test_arrival_time_is_sending_time_plus_delay():
+    script, _ = run([(0.0, 0, 1, {"a": 1})], same_link(FAST))
+    size = len(payload_encode({"a": 1})) + HEADER_BYTES
+    assert len(script.received) == 1
+    assert script.received[0][0] == pytest.approx(size * 8 / 1e6 + 0.005)
+
+
+def test_second_message_waits_for_the_link():
+    sends = [(0.0, 0, 1, {"a": 1}), (0.0, 0, 1, {"a": 2}), (0.0, 0, 2, {"a": 3})]
+    script, _ = run(sends, same_link(FAST), n=3)
+    sending_s = (len(payload_encode({"a": 1})) + HEADER_BYTES) * 8 / 1e6
+    arrival = {p["a"]: t for t, _, _, p in script.received}
+    assert arrival[2] - arrival[1] == pytest.approx(sending_s)
+    assert arrival[3] == pytest.approx(arrival[1])   # another link does not wait
+
+
+@pytest.mark.parametrize("src,dst", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("loss,delivered", [(0.0, 20), (1.0, 0)])
+def test_loss_zero_always_and_loss_one_never_delivers(src, dst, loss, delivered):
+    link = Link(delay_ms=5.0, jitter_ms=0.0, rate_mbit=1.0, loss=loss)
+    sends = [(0.01 * i, src, dst, {"i": i}) for i in range(20)]
+    script, _ = run(sends, same_link(link))
+    assert len(script.received) == delivered
+
+
+def test_no_link_never_delivers_but_send_accepts():
+    script, log = run([(0.0, 0, 1, {"a": 1})], lambda src, dst, t: None)
+    assert script.received == []
+    assert script.rets == [0]
+    assert [row["kind"] for row in log] == ["send"]
+
+
+@pytest.mark.parametrize("payload", [{"x": object()}, ["not", "a", "dict"], {"x": "y" * MAX_PAYLOAD_BYTES}])
+def test_send_refuses_bad_or_large_payload(payload):
+    script, log = run([(0.0, 0, 1, payload)], same_link(FAST))
+    assert script.rets == [-1]
+    assert log == []
+
+
+def lossy_log(network_key):
+    link = Link(delay_ms=5.0, jitter_ms=2.0, rate_mbit=1.0, loss=0.5)
+    sends = [(0.01 * i, i % 3, (i + 1) % 3, {"i": i}) for i in range(60)]
+    _, log = run(sends, same_link(link), n=3, network_key=network_key)
+    return log
+
+
+def test_same_key_same_log_and_different_key_different_log():
+    assert lossy_log(1) == lossy_log(1)
+    assert lossy_log(1) != lossy_log(2)
+
+
+def test_traffic_on_other_links_does_not_change_losses():
+    link = Link(delay_ms=5.0, jitter_ms=2.0, rate_mbit=1.0, loss=0.5)
+    on_ab = [(0.01 * i, 0, 1, {"i": i}) for i in range(40)]
+    other = [(0.005 + 0.01 * i, 2, 0, {"j": i}) for i in range(40)]
+    alone, _ = run(on_ab, same_link(link), n=3)
+    mixed, _ = run(on_ab + other, same_link(link), n=3)
+
+    def from_a(script):
+        return sorted((p["i"], t) for t, src, _, p in script.received if src == 0)
+
+    assert from_a(alone) == from_a(mixed)
+    assert 0 < len(from_a(alone)) < 40
+
+
+def test_link_is_decided_when_the_message_is_sent():
+    link_at = lambda src, dst, t: FAST if t < 1.0 else None   # noqa: E731  (drone 1 leaves range at 1 s)
+    sends = [(0.999, 0, 1, {"a": "before"}), (1.1, 0, 1, {"a": "after"})]
+    script, _ = run(sends, link_at)
+    assert [p["a"] for _, _, _, p in script.received] == ["before"]   # arrives after 1 s, still delivered
