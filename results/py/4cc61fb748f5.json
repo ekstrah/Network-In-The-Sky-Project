@@ -1,0 +1,17 @@
+{
+  "kind": "py",
+  "script": "raftcheck.py",
+  "params": {
+    "loss_near": 0.01,
+    "loss_edge": 0.1,
+    "prevote": true,
+    "check_quorum": true,
+    "duration_s": 10.0
+  },
+  "seed": 4,
+  "engine": "docker",
+  "code": "8dbec70cd6491a06",
+  "image": "sha256:5ca73b4a7f9ad019d912c5e53dbb4614c142751a4a234981b07ba2b210663b6c",
+  "runtime_s": 2.22,
+  "finished_utc": "2026-12-12T12:30:07Z"
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "py",
+  "script": "swarmcheck.py",
+  "params": {
+    "steps": 25,
+    "spoofed": 1,
+    "log_messages": false
+  },
+  "seed": 5,
+  "engine": "docker",
+  "code": "8dbec70cd6491a06",
+  "image": "sha256:5ca73b4a7f9ad019d912c5e53dbb4614c142751a4a234981b07ba2b210663b6c",
+  "runtime_s": 2.07,
+  "finished_utc": "2026-12-12T12:31:02Z"
+}
