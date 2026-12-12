@@ -1,0 +1,13 @@
+{
+  "kind": "py",
+  "script": "netcheck.py",
+  "params": {
+    "range_m": 60
+  },
+  "seed": 5,
+  "engine": "docker",
+  "code": "8f912ed45df4b900",
+  "image": "sha256:598903c8048e02092cb9d4486dc135031ab29b2a8632ed6fa4ae1c8c4253c2d1",
+  "runtime_s": 3.22,
+  "finished_utc": "2026-12-08T21:54:44Z"
+}
