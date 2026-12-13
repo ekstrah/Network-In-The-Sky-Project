@@ -11,7 +11,7 @@ plots the results. This file explains one run step by step.
 |---|---|
 | Drones | n drones that do not move, at random points in a 100 m cube. Same positions as the Python simulations for the same seed. |
 | Radio | Wi-Fi 802.11a (5 GHz), ad hoc mode, one fixed rate of 6 Mbit/s, 16 dBm transmit power |
-| Signal loss | log-distance path loss, exponent 2 (free space). Range is about 375 m, so in the 100 m cube every drone hears every other drone. |
+| Signal loss | log-distance path loss, exponent 2 (free space). Range is about 365 m, so in the 100 m cube every drone hears every other drone. |
 | Network | single hop, UDP over IPv4. Drones know each other's MAC address from the start (no ARP). |
 | Traffic | every 200 ms (one SwarmRaft step), every drone except the leader sends one report to the leader, all at the same moment |
 | Report size | the size of a real report from `sim/swarm_app.py`: positions plus one range per drone (233 bytes at n = 17) |
