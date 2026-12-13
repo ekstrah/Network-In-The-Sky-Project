@@ -38,6 +38,7 @@ Pick one track, delete the example parts you do not use, and replace the example
 
 ```
 notebook.ipynb          your report: runs the experiments, analyses the results, discusses them
+overview.ipynb          tour of the project: one small run of each part, in reading order
 runner.py               runs jobs (Docker / Nix), caches results, records how they were produced
 requirements.txt        Jupyter + analysis packages for the host (Docker track), pinned
 docker/
