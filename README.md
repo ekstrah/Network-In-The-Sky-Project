@@ -45,6 +45,7 @@ docker/
   py.Dockerfile         Python image for your simulation in sim/
   requirements-sim.txt  packages inside the Python image, pinned
 ns3/aanet/aanet.cc      example ns-3 scenario (aircraft network snapshot)
+ns3/swarmnet/           ns-3 scenario: SwarmRaft reports over Wi-Fi (see ns3-simulation-run.md)
 sim/main.py             example Python simulation (fleet connectivity Monte Carlo)
 flake.nix               NixNet track: example experiment + Jupyter environment
 results/                cached raw results (commit them!)
