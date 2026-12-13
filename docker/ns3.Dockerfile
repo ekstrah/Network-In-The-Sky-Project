@@ -13,7 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG NS3_VERSION=3.42
 # ns-3 modules to build. Add the ones your scenario needs,
 # e.g. "point-to-point;internet;applications;flow-monitor;wifi;mobility;spectrum"
-ARG NS3_MODULES="point-to-point;internet;applications;flow-monitor"
+# wifi + mobility + propagation: the 802.11a/g ad hoc baseline. mesh (802.11s), olsr, aodv: the later mesh experiment.
+ARG NS3_MODULES="point-to-point;internet;applications;flow-monitor;wifi;mobility;propagation;mesh;olsr;aodv"
 
 WORKDIR /opt
 RUN wget -q https://www.nsnam.org/releases/ns-allinone-${NS3_VERSION}.tar.bz2 \

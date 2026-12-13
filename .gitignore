@@ -9,6 +9,9 @@ result-*
 # Unfinished jobs (complete results in results/ ARE committed)
 results/**/*.partial.csv
 
+# ns-3 results are not committed: the notebook recomputes them on the first run
+results/ns3/
+
 # Paper PDFs (get them from arXiv)
 papers/
 
