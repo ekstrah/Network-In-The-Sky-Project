@@ -159,11 +159,12 @@ class LeaderPaper:
         self.drones = {drone.id: drone for drone in drone_nodes}
         self.n_drones = len(self.drones)
 
-    def verify_all_positions(self, tol=0, max_iter=3):
-        verified_positions = np.zeros_like(self.reported_positions)
-        deviations = np.zeros(self.n_drones)
-        rel_deviations = np.zeros(self.n_drones)
-        fault_flags = np.zeros(self.n_drones, dtype=bool)
+    def verify_all_positions(self, tol=0.01, max_iter=3):
+        """
+        Vote, then multilaterate the flagged drones.
+        :param tol: vote tolerance in metres; 0.01 is the repo's value
+        :return: {id: recovered position} for the drones that stay flagged after the final check
+        """
         recovered = {}
         faulty_nodes = []
 
@@ -177,8 +178,8 @@ class LeaderPaper:
         """
         
         # [VOTING]
-        for A in range(self.n_drones):
-            neighbors = [i for i in range(self.n_drones) if i != A]
+        for A in self.drones:
+            neighbors = [i for i in self.drones if i != A]
             votes = 0
             for B in neighbors:
                 dist_from_positions = np.linalg.norm(self.drones[A].z_gnss - self.drones[B].z_gnss)
@@ -186,18 +187,18 @@ class LeaderPaper:
                 votes += 1 if abs(dist_from_positions - dist_reported) < tol else -1
             if votes < 0:
                 faulty_nodes.append(A)
-                fault_flags[A] = True
-            verified_positions[A] = self.reported_positions[A]
 
         # [MULTILATERATION OF FLAGGED NODES WITH NON-FAULTY NEIGHBOURS]
+        # As in the repo, a drone cleared by the final check counts as non-faulty for the drones after it.
+        flagged = set(faulty_nodes)
         for faulty_id in faulty_nodes:
             neighbors = [
                 drone_id for drone_id in self.drones
-                if drone_id != faulty_id and drone_id not in faulty_nodes
+                if drone_id != faulty_id and drone_id not in flagged
             ]
 
             if len(neighbors) < 3:
-                neighbors = self.drones
+                neighbors = [drone_id for drone_id in self.drones if drone_id != faulty_id]
 
             neighbors_reported_pos = []
             for d_id in neighbors:
@@ -225,11 +226,9 @@ class LeaderPaper:
 
             x_approx = p_est
             delta = np.linalg.norm(self.drones[faulty_id].z_gnss - x_approx)
-            deviations[faulty_id] = delta
-            mean_neighbor_dist = np.mean([self.drones[faulty_id].range_measurements[j] for j in neighbors])
             """
-            NOTE: 
-            The paper decides to use the distance measurements from the known faulty node to
+            NOTE:
+            The repo computes mean_neighbor_dist from the distance measurements of the known faulty node to
             potentially honest neighbours. Calculating the mean_dist in this way implies that 
             we are trusting a known faulty node to compute/report the correct range_measurements.
             Might work with the assumptions from paper, but does not seem realistic.
@@ -244,15 +243,21 @@ class LeaderPaper:
             # [FINAL FAULT CHECK]
             adaptive_epsilon = 3
             if (delta > adaptive_epsilon):
-                fault_flags[faulty_id] = True
-                verified_positions[faulty_id] = x_approx
                 recovered[faulty_id] = x_approx
             else:
-                fault_flags[faulty_id] = False
-                verified_positions[faulty_id] = self.drones[faulty_id].z_gnss
-                recovered[faulty_id] = self.drones[faulty_id].z_gnss
+                flagged.discard(faulty_id)   # keeps its reported position
 
         return recovered
+
+    def step_consensus(self, f=1):
+        """
+        Same signature as the other leaders. f is not used: the repo flags a drone
+        when more of its neighbours disagree with it than agree.
+        :return: ({drone_id: final position}, set of faulty drone IDs)
+        """
+        recovered = self.verify_all_positions()
+        final_positions = {i: recovered.get(i, d.z_gnss) for i, d in self.drones.items()}
+        return final_positions, set(recovered)
 
 class LeaderHybrid:
     """This class is a best of both worlds approach and combines the more
@@ -276,12 +281,16 @@ class LeaderHybrid:
     """
 
     
-    def __init__(self, drone_nodes, range_noise_std=0.2, gnss_var=1.0, ins_var=0.25, k=3.0):
+    def __init__(self, drone_nodes, range_noise_std=0.2, gnss_var=1.0, ins_var=0.25, k=3.0, drift_var_rate=0.0):
+        """
+        :param drift_var_rate: INS variance added per step since the last reset (0 = INS does not drift)
+        """
         self.drones = {drone.id: drone for drone in drone_nodes}
         self.range_noise_std = range_noise_std
         self.gnss_var = gnss_var
         self.ins_var = ins_var
-        
+        self.drift_var_rate = drift_var_rate
+
         self.T = k * np.sqrt(gnss_var + range_noise_std**2)
 
     def _ins_var(self, drone):
@@ -300,10 +309,10 @@ class LeaderHybrid:
         return w * d.z_gnss + (1 - w) * d.x_ins
 
     def distance_estimate(self, from_drone, to_drone):
-            """
-            Are the distances reasonable. Use INS info since it can't be spoofed by assumption.
-            """
-            return abs(np.linalg.norm(to_drone.z_gnss - from_drone.x_ins) - from_drone.range_measurements[to_drone])
+        """
+        Are the distances reasonable. Use INS info since it can't be spoofed by assumption.
+        """
+        return abs(np.linalg.norm(to_drone.z_gnss - from_drone.x_ins) - from_drone.range_measurements[to_drone.id])
 
     def compute_votes(self):
         votes = {i: [] for i in self.drones}
@@ -334,13 +343,10 @@ class LeaderHybrid:
         return p if rank == A.shape[1] else A.mean(axis=0)   # fall back to centroid
 
     def recover_positions(self, faulty_nodes, max_iter=3):
-        verified_positions = np.zeros_like(self.reported_positions)
-        deviations = np.zeros(self.n_drones)
-        fault_flags = np.zeros(self.n_drones, dtype=bool)
-
-        avg_distance = np.mean(self.distance_matrix[self.distance_matrix > 0])
-        adaptive_epsilon = 5.0 + 2 * self.distance_noise_std + 0.02 * avg_distance
-        
+        """
+        Multilaterate each flagged drone from its non-faulty neighbours.
+        :return: {id: recovered position} for the drones that stay flagged after the final check
+        """
         recovered = {}
         for faulty_id in faulty_nodes:
             neighbors = [
@@ -349,32 +355,30 @@ class LeaderHybrid:
             ]
 
             if len(neighbors) < 3:
-                neighbors = self.drones
+                neighbors = [drone_id for drone_id in self.drones if drone_id != faulty_id]
 
-            neighbors_reported_pos = []
-            for d_id in neighbors:
-                #neighbors_reported_pos.append(self.drones[d_id].z_gnss)
-                neighbors_reported_pos.append(self._fused_anchor(self.drones[d_id]))
+            # Neighbour positions: GNSS mixed with INS (see _fused_anchor) instead of GNSS alone.
+            anchors = {d_id: self._fused_anchor(self.drones[d_id]) for d_id in neighbors}
+            #anchors = {d_id: self.drones[d_id].z_gnss for d_id in neighbors}
 
+            def residual(p):
+                return np.array([np.linalg.norm(p - anchors[i]) - self.drones[i].range_measurements[faulty_id]
+                                 for i in neighbors])
 
             # [COMPUTE A GOOD INITIALIZER FOR THE LEAST SQUARES]
-            A = np.array([self.drones[d].z_gnss for d in neighbors])
+            A = np.array([anchors[d] for d in neighbors])
             r = np.array([self.drones[d].range_measurements[faulty_id] for d in neighbors])
             starts = [self._linear_init(A, r), self.drones[faulty_id].x_ins, A.mean(axis=0)]   # candidate starting guesses
-            best = min((least_squares(residual, s, ...) for s in starts),   # refine each with the real solver
+            best = min((least_squares(residual, s, loss="soft_l1", f_scale=5.0) for s in starts),   # refine each with the real solver
                     key=lambda res: res.cost)                            # keep the best fit
             
-            p_est = best
+            p_est = best.x
             #centroid = np.mean(self.reported_positions[neighbors], axis=0) # works if neighbours < 3
             #p_est = centroid
             
             # or just: p_est = self.drones[faulty_id].z_gnss
             
             for _ in range(max_iter):
-                def residual(p):
-                    return np.array([np.linalg.norm(p - self.drones[i].z_gnss) - self.drones[i].range_measurements[faulty_id]
-                                     for i in neighbors])
-                
                 res = least_squares(residual, p_est, loss="soft_l1", f_scale=5.0)
                 new_p_est = res.x
                 if np.linalg.norm(new_p_est - p_est) < 1e-3:
@@ -383,8 +387,6 @@ class LeaderHybrid:
 
             x_approx = p_est
             delta = np.linalg.norm(self.drones[faulty_id].z_gnss - x_approx)
-            deviations[faulty_id] = delta
-            mean_neighbor_dist = np.mean([self.drones[j].range_measurements[faulty_id] for j in neighbors])
             """
             Use the internode measurement from the (hopefully) honest neighbour instead of using the 
             faulty node's measurement (as in LeaderPaper).
@@ -393,18 +395,15 @@ class LeaderHybrid:
             # Final fault check
             adaptive_epsilon = 3
             if (delta > adaptive_epsilon):
-                fault_flags[faulty_id] = True
-                verified_positions[faulty_id] = x_approx
                 recovered[faulty_id] = x_approx
-            else:
-                fault_flags[faulty_id] = False
-                verified_positions[faulty_id] = self.drones[faulty_id].z_gnss
-                recovered[faulty_id] = self.drones[faulty_id].z_gnss
-            
-            pass
+            # else: not faulty after all, keeps its reported position
+
         return recovered
     
     def step_consensus(self, f=1):
+        """
+        :return: ({drone_id: final position}, set of drones that stay faulty after the final check)
+        """
         votes = self.compute_votes()
         faulty = self.detect_faulty_nodes(votes, f=f)
         recovered = self.recover_positions(faulty)
@@ -412,7 +411,7 @@ class LeaderHybrid:
         final_positions = {}
         for i in self.drones:
             final_positions[i] = recovered[i] if i in recovered else self.drones[i].z_gnss
-        return final_positions, faulty
+        return final_positions, set(recovered)
 
 
 
