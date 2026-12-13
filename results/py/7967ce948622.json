@@ -1,0 +1,16 @@
+{
+  "kind": "py",
+  "script": "swarmraft_sim.py",
+  "params": {
+    "n": 5,
+    "f": 2,
+    "noise": 0.0,
+    "runs": 1000
+  },
+  "seed": 43,
+  "engine": "docker",
+  "code": "8dbec70cd6491a06",
+  "image": "sha256:bf849b166efea864aef2d01d987e80070102824648810525955626f7d54a5966",
+  "runtime_s": 5.31,
+  "finished_utc": "2026-12-13T12:04:58Z"
+}
