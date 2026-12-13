@@ -1,0 +1,23 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true   # sim/swarmraft: the authors' code, used by tests/test_swarmraft_sim.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # same as docker/py.Dockerfile
+          cache: pip
+          cache-dependency-path: docker/requirements-sim.txt
+      # The simulation packages and pytest only: Jupyter is not needed for the tests.
+      - run: pip install -r docker/requirements-sim.txt pytest==8.4.2
+      # tests/test_swarmnet.py skips itself here: the runner has no sky-ns3 image.
+      - run: python -m pytest tests -q
