@@ -218,7 +218,10 @@ def test_swarmcheck_without_message_rows(tmp_path):
 @pytest.mark.parametrize("raw", [
     {"n": 41}, {"steps": -1}, {"step_ms": 0}, {"collect_ms": 200.0}, {"spoofed": 18}, {"spoofed": -1},
     {"gnss_noise_m": -1}, {"prevote": 1}, {"log_messages": "yes"}, {"tail_s": -1}, {"nope": 1},
-    {"heartbeat_ms": 300.0},
+    {"heartbeat_ms": 300.0}, {"verifier": "nope"}, {"verifier": "madhwal", "verifier_f": -1},
+    {"n": 7, "verifier": "madhwal", "verifier_f": 4}, {"verifier_f": 1}, {"verifier": "paper", "verifier_f": 1},
+    {"verifier": "madhwal", "gnss_noise_m": 0}, {"verifier": "hybrid", "gnss_noise_m": 0},
+    {"verifier": "madhwal", "gnss_noise_m": 1e-200},   # its square is 0
 ])
 def test_swarmcheck_rejects_bad_parameters(raw):
     from swarmcheck import parse_params
@@ -231,3 +234,50 @@ def test_spoofed_drones_are_chosen_from_the_seed():
     p = parse_params({"n": 10, "spoofed": 3, "spoof_m": 30.0})
     a, b = spoof_offsets(p, 5), spoof_offsets(p, 5)
     assert a == b and len(a) == 3 and all(max(abs(x) for x in off) <= 30.0 for off in a.values())
+
+
+def swarm_error(**params):
+    from swarmcheck import parse_params, simulate
+    df = pd.DataFrame(simulate(parse_params({"n": 7, "steps": 10, "log_messages": False, **params}), 1))
+    applies = df[df.event == "apply"]
+    assert len(applies) == 63   # every drone applies the 9 steps after the first election, whatever the verifier
+    return applies.error_m.mean()
+
+
+@pytest.mark.parametrize("verifier, leader", [("madhwal", "LeaderMadhwal"), ("paper", "LeaderPaper"),
+                                              ("hybrid", "LeaderHybrid")])
+def test_every_verifier_name_runs_its_own_leader_in_the_swarm(verifier, leader):
+    from swarmcheck import make_verifier, parse_params
+    assert type(make_verifier(parse_params({"verifier": verifier}))._make_leader([])).__name__ == leader
+    # a different error than trusting every report shows the chosen verifier really ran
+    assert swarm_error(spoofed=2, verifier=verifier) != pytest.approx(swarm_error(spoofed=2))
+
+
+@pytest.mark.parametrize("verifier", ["madhwal", "paper", "hybrid"])
+@pytest.mark.parametrize("n", [3, 4])
+def test_every_verifier_survives_steps_with_few_reports(verifier, n):
+    # after the leader crash the new leader decides some steps with only a few reports
+    from swarmcheck import parse_params, simulate
+    p = parse_params({"n": n, "steps": 8, "spoofed": 1, "crash_leader_at_s": [0.9], "down_s": 0.5,
+                      "log_messages": False, "verifier": verifier})
+    assert any(r["event"] == "apply" and r["t"] > 0.9 for r in simulate(p, 2))   # steps go on after the crash
+
+
+@pytest.mark.parametrize("verifier", ["trust", "madhwal", "paper", "hybrid"])
+def test_every_verifier_gives_the_same_run_for_the_same_seed(verifier):
+    from swarmcheck import parse_params, simulate
+    p = parse_params({"n": 7, "steps": 8, "spoofed": 2, "crash_leader_at_s": [0.9], "down_s": 0.5,
+                      "verifier": verifier})
+    assert pd.DataFrame(simulate(p, 4)).equals(pd.DataFrame(simulate(p, 4)))
+
+
+@pytest.mark.parametrize("verifier", ["madhwal", "hybrid"])
+def test_madhwal_and_hybrid_correct_spoofed_drones_in_the_swarm(verifier):
+    trust, checked = swarm_error(spoofed=2), swarm_error(spoofed=2, verifier=verifier)
+    assert trust > 5 and checked < trust * 0.7
+
+
+def test_verifier_f_defaults_to_the_largest_f_with_n_at_least_2f_plus_1():
+    from swarmcheck import make_verifier, parse_params
+    assert make_verifier(parse_params({"n": 9, "verifier": "hybrid"}))._f == 4
+    assert make_verifier(parse_params({"n": 9, "verifier": "hybrid", "verifier_f": 1}))._f == 1

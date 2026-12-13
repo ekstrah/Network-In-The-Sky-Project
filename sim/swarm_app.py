@@ -9,7 +9,8 @@ At every step k (the workflow of the SwarmRaft paper, Section III.A):
   4. Replicate  the leader proposes the decision as one log entry; Raft copies it to a majority.
   5. Apply      every drone applies the committed entry: the swarm agrees on the positions of step k.
 
-Until Luís's verifier exists, TrustReports stands in: it accepts every GNSS report and flags nobody.
+Luís's verifiers (leader_node.py) plug in through leader_wrapper.LeaderVerifier; swarmcheck.py picks one.
+TrustReports, the default, accepts every GNSS report and flags nobody.
 The drones do not move yet (link_model.positions_fixed), so INS is the true position plus noise.
 """
 
@@ -53,7 +54,7 @@ class Verifier(Protocol):
 
 
 class TrustReports:
-    """Placeholder until Luís's verifier: use every drone's GNSS report as it is, flag nobody."""
+    """No verification: use every drone's GNSS report as it is, flag nobody."""
 
     def decide(self, step, reports, previous):
         return Decision({i: r.gnss for i, r in reports.items()})
@@ -261,8 +262,3 @@ def build_apps(n, seed, sensors, verifier, clock, start_positions):
     """One SwarmApp per drone, each with its own sensor-noise stream derived from the run seed."""
     streams = np.random.SeedSequence(seed).spawn(SENSOR_STREAM + 1)[SENSOR_STREAM].spawn(n)
     return [SwarmApp(n, sensors, verifier, np.random.default_rng(s), clock, start_positions) for s in streams]
-"""
-NOTE: verifier is now a lambda functio verifier=LeaderVerifier(lambda d: LeaderMadhwal(d, alt_config=True))
-      that returns a LeaderVerifier object, created based on the LeaderMadhwak
-"""
-

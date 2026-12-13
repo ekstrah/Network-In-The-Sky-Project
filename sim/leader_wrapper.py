@@ -32,7 +32,14 @@ class LeaderVerifier:
             )
             for i, r in reports.items()
         ]
-        positions, faulty = self._make_leader(drones).step_consensus(f=self._f)
+        # With fewer than 3 reports no drone can be outvoted: use the reports as they are.
+        if len(drones) < 3:
+            return Decision({int(i): tuple(map(float, r.gnss)) for i, r in reports.items()})
+        # f is set for the whole swarm, but the leaders count only the reports that arrived. Above
+        # received - 1, a drone with no votes against it would be flagged; at received - 1 the rule is the
+        # paper's: faulty if more neighbours vote against it than for it.
+        f = min(self._f, len(drones) - 1)
+        positions, faulty = self._make_leader(drones).step_consensus(f=f)
         return Decision(
             positions={int(i): tuple(map(float, p)) for i, p in positions.items()},
             faulty=frozenset(int(i) for i in faulty),

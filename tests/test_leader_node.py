@@ -96,3 +96,34 @@ def test_plugs_into_the_verifier_slot(make):
     assert command["faulty"] == [2]
     # LeaderMadhwal keeps a small share of the spoofed GNSS in its estimate, so allow a tenth of the offset
     assert np.linalg.norm(np.array(command["pos"][2]) - true[2]) < 0.1 * np.linalg.norm(SPOOFED[2])
+
+
+
+@pytest.mark.parametrize("make", [LeaderPaper, LeaderHybrid, lambda d: LeaderMadhwal(d, alt_config=True)])
+@pytest.mark.parametrize("received", [1, 2])
+def test_few_reports_flag_nobody_even_with_a_large_f(make, received):
+    # f=4 suits 9 drones; with 1 or 2 reports nobody can be outvoted, even when drone 0 is spoofed
+    true, gnss, ins, ranges = swarm(spoofed={0: np.array([30.0, 0.0, 0.0])})
+    reports = {i: Report(tuple(gnss[i]), tuple(ins[i]), tuple(ranges[i])) for i in range(received)}
+    decision = LeaderVerifier(make, f=4).decide(0, reports, {i: tuple(true[i]) for i in range(N)})
+    assert decision.faulty == frozenset()
+    assert decision.positions == {i: tuple(gnss[i]) for i in range(received)}
+
+
+@pytest.mark.parametrize("received, f, passed", [(5, 8, 4), (5, 2, 2), (9, 4, 4), (3, 1, 1)])
+def test_f_is_lowered_only_to_received_minus_one(received, f, passed):
+    # at received - 1 a drone is flagged when more neighbours vote against it than for it (the paper's rule)
+    seen = []
+
+    class Spy:
+        def __init__(self, drones):
+            self.drones = drones
+
+        def step_consensus(self, f):
+            seen.append(f)
+            return {d.id: d.z_gnss for d in self.drones}, set()
+
+    true, gnss, ins, ranges = swarm()
+    reports = {i: Report(tuple(gnss[i]), tuple(ins[i]), tuple(ranges[i])) for i in range(received)}
+    LeaderVerifier(Spy, f=f).decide(0, reports, {i: tuple(true[i]) for i in range(N)})
+    assert seen == [passed]
