@@ -26,7 +26,7 @@ def swarmnet(tmp_path, *args):
 
 
 def test_near_reports_arrive_and_far_reports_do_not(tmp_path):
-    # leader 0, a drone 50 m away, a drone 3 km away (beyond the ~375 m range of the defaults)
+    # leader 0, a drone 50 m away, a drone 3 km away (beyond the ~365 m range of the defaults)
     r = swarmnet(tmp_path, "--pos=0,0,0;50,0,0;3000,0,0", "--leader=0", "--steps=5", "--RngRun=1")
     assert r.returncode == 0, r.stderr
     d = pd.read_csv(tmp_path / "out.csv")
