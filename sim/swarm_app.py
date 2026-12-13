@@ -261,4 +261,8 @@ def build_apps(n, seed, sensors, verifier, clock, start_positions):
     """One SwarmApp per drone, each with its own sensor-noise stream derived from the run seed."""
     streams = np.random.SeedSequence(seed).spawn(SENSOR_STREAM + 1)[SENSOR_STREAM].spawn(n)
     return [SwarmApp(n, sensors, verifier, np.random.default_rng(s), clock, start_positions) for s in streams]
+"""
+NOTE: verifier is now a lambda functio verifier=LeaderVerifier(lambda d: LeaderMadhwal(d, alt_config=True))
+      that returns a LeaderVerifier object, created based on the LeaderMadhwak
+"""
 
