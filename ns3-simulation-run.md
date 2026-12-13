@@ -97,18 +97,22 @@ mkdir -p out && docker run --rm -v "$PWD/out:/out" sky-ns3:3.42 swarmnet --pos="
 | `leader` | the drone that received it |
 | `distance_m` | distance between the two drones [m] |
 | `received` | 1 if the report arrived, 0 if not |
-| `delay_ms` | arrival time minus send time [ms], empty if the report did not arrive |
+| `delay_ms` | arrival time minus send time [ms], `nan` if the report did not arrive |
 | `in_time` | 1 if the report arrived within `--collectMs` |
 
 ## Results
 
-- For the paper's swarm sizes (n ≤ 17), every report is in time. The last report of a step arrives after
-  15 ms or less, so the perfect-communication assumption holds for the reports at these sizes.
-- The delay grows faster than n, because all drones send at the same moment and take turns. At n = 40, the last
-  report arrives after 40 ms on average. In the worst step it arrives after 46 ms, close to the 50 ms deadline.
-  5 of 390,000 reports miss it.
-- The leader matters, even though every drone hears every other drone. With the worst leader, the worst step is
-  20 to 33 % later than with the best leader.
+- For the paper's swarm sizes (n ≤ 17), every report is in time. At n = 17, the last report of a step arrives
+  after 10.4 ms on average. In the slowest step of all runs, it arrives after 15.1 ms. The perfect-communication
+  assumption holds for the reports at these sizes.
+- The delay grows faster than n, for two reasons. The drones take turns on one channel. Also, a report gets longer
+  with n, because it holds one range per drone. It grows from 137 B at n = 5 to 417 B at n = 40. Each sender adds 0.54 ms to the
+  last arrival at n = 5 and 1.03 ms at n = 40.
+- At n = 40 the last report arrives after 40 ms on average. The worst step of a run is 46 ms on average, and the
+  slowest step of all is 53 ms, after the 50 ms deadline. 5 of 390,000 reports arrive late. No report is lost.
+- The leader matters a little. The notebook picks the best and the worst leader of each swarm on the even steps.
+  It measures them on the odd steps, so that random back-off cannot pick them. The worst leader's last report
+  then arrives 6 to 8 % later on average. For n ≥ 17 it is later in every swarm, by 3 to 15 %.
 
 ## Limits
 

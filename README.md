@@ -71,7 +71,7 @@ python3 -m venv .venv                                        # make venv
 ```
 
 When to rebuild:
-- **ns-3 image:** after changing anything in `ns3/` (fast, only your programs recompile) or the ns-3 modules (slow).
+- **ns-3 image:** after changing anything in `ns3/` (fast, only your programs recompile) or the ns-3 modules (slow). The runner does not notice a stale image: it runs the old program and caches its results under the new code's hash. After a forgotten rebuild, delete those results from `results/ns3/`.
 - **Python image:** only after changing `docker/requirements-sim.txt`. Your code in `sim/` is mounted into the container, so code changes need no rebuild.
 
 ## NixNet track: setup
