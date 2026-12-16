@@ -17,7 +17,7 @@ from leader_wrapper import DroneView, LeaderVerifier  # noqa: E402
 from swarm_app import Report, command_from_decision  # noqa: E402
 
 N = 9
-SPOOFED = {2: np.array([25.0, -20.0, 30.0])}
+SPOOFED = {2: np.array([25.0, -20.0, 30.0])} # drone 2 gets spoofed with the given settings
 CLASSES = [LeaderPaper, LeaderHybrid]
 
 
